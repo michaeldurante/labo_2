@@ -1,16 +1,15 @@
 import numpy as np
-import matplotlib.pyplot as plt
+# import matplotlib.pyplot as plt
 import pickle 
 from astropy.io import fits
 from astropy import coordinates as coord, units as u
 from astropy.time import Time, TimeDelta
-
-
 import sys
 
 if not sys.warnoptions:
     import warnings
     warnings.simplefilter("ignore")
+
 
 class AperturePhotometry:
     def __init__(self):
@@ -34,7 +33,7 @@ class AperturePhotometry:
         self.Y_axis = np.arange(0, ylen, 1)
         self.X, self.Y = np.meshgrid(self.X_axis, self.Y_axis)
 
-        lon, lat, height = self.get_observatory_coordinates(self)
+        lon, lat, height = self.get_observatory_coordinates()
         
         self.observatory = coord.EarthLocation(
             lon=lon * u.deg,
@@ -56,6 +55,7 @@ class AperturePhotometry:
         reference_epoch = Time(jd_observation, format='jd', scale='utc', location=self.observatory)
         self.target = target_J2000.apply_space_motion(new_obstime=reference_epoch)
 
+
     def get_observatory_coordinates(self):
         science_fits = fits.open(self.science_path + self.science_list[0])
         longitude = science_fits[0].header['SITELONG']
@@ -63,6 +63,7 @@ class AperturePhotometry:
         elevation = science_fits[0].header['SITEELEV']
 
         return longitude, latitude, elevation
+
     
     def provide_aperture_parameters(self, sky_inner_radius, sky_outer_radius, aperture_radius, x_initial, y_initial):
             self.sky_inner_radius = sky_inner_radius 
@@ -71,8 +72,8 @@ class AperturePhotometry:
             self.x_initial = x_initial
             self.y_initial = y_initial
 
+
     def correct_science_frame(self, science_frame):
-        
         science_debiased = science_frame - self.median_bias
         science_corrected = science_debiased / self.median_normalized_flat
         
@@ -87,8 +88,8 @@ class AperturePhotometry:
         
         return science_corrected, science_corrected_errors
 
-    def compute_centroid(self, science_frame, x_target_initial, y_target_initial, maximum_number_of_iterations=20):
 
+    def compute_centroid(self, science_frame, x_target_initial, y_target_initial, maximum_number_of_iterations=20):
         x_target_refined = x_target_initial
         y_target_refined = y_target_initial
         
@@ -110,8 +111,8 @@ class AperturePhotometry:
             x_target_refined = weighted_X / total_flux
             y_target_refined = weighted_Y / total_flux
             
-            difference_x = np.abs(x_target_refined - x_target_previous)
-            difference_y = np.abs(y_target_refined - y_target_previous)
+            difference_x = np.abs(x_target_refined - x_target_previous)/(x_target_previous) * 100       # changed to relative difference
+            difference_y = np.abs(y_target_refined - y_target_previous)/(y_target_previous) * 100
             
             if np.abs(difference_x) < 0.1 and np.abs(difference_y) < 0.1:
                 break
@@ -129,59 +130,61 @@ class AperturePhotometry:
         
         return sky_flux_median, sky_flux_error
 
+
     def aperture_photometry(self):
-            self.airmass = np.empty(self.science_size)
-            self.exptime = np.empty(self.science_size)
-            self.julian_date = np.empty(self.science_size)
+        self.airmass = np.empty(self.science_size)
+        self.exptime = np.empty(self.science_size)
+        self.julian_date = np.empty(self.science_size)
+        
+        self.aperture = np.empty(self.science_size)
+        self.aperture_error = np.empty(self.science_size)
+        self.x_refined = np.empty(self.science_size)
+        self.y_refined = np.empty(self.science_size)
+        self.sky_background  = np.empty(self.science_size)
+        
+        #Optional
+        # self.x_fwhm = np.empty(self.science_size)
+        # self.y_fwhm = np.empty(self.science_size)
             
-            self.aperture = np.empty(self.science_size)
-            self.aperture_error = np.empty(self.science_size)
-            self.x_refined = np.empty(self.science_size)
-            self.y_refined = np.empty(self.science_size)
-            self.sky_background  = np.empty(self.science_size)
+        for ii_science, science_name in enumerate(self.science_list):
+            science_fits = fits.open(self.science_path + science_name)
             
-            #Optional
-            # self.x_fwhm = np.empty(self.science_size)
-            # self.y_fwhm = np.empty(self.science_size)
+            self.airmass[ii_science] = science_fits[0].header['AIRMASS']
+            self.exptime[ii_science] = science_fits[0].header['EXPTIME']
+            self.julian_date[ii_science] = science_fits[0].header['JD']
             
-            for ii_science, science_name in enumerate(self.science_list):
-                science_fits = fits.open(self.science_path + science_name)
-                
-                self.airmass[ii_science] = science_fits[0].header['AIRMASS']
-                self.exptime[ii_science] = science_fits[0].header['EXPTIME']
-                self.julian_date[ii_science] = science_fits[0].header['JD']
-                
-                science_data = science_fits[0].data * self.gain
-                science_fits.close()
-                
-                science_corrected, science_corrected_errors = self.correct_science_frame(science_data)
-                x_refined, y_refined = self.compute_centroid(science_corrected, self.x_initial, self.y_initial, maximum_number_of_iterations=10)
-                sky_background_value, sky_background_value_error = self.compute_sky_background(science_corrected,
-                                                            science_corrected_errors, x_refined, y_refined)
-                
-                science_sky_corrected = science_corrected - sky_background_value
-                science_sky_corrected_errors = np.sqrt(science_corrected_errors**2 + sky_background_value_error**2)
-                x_refined, y_refined = self.compute_centroid(science_sky_corrected,  x_refined, y_refined)
-                
-                target_distance = np.sqrt((self.X-x_refined)**2 + (self.Y-y_refined)**2)
-                aperture_selection = (target_distance < self.aperture_radius)
-                self.aperture[ii_science] =  np.sum(science_sky_corrected[aperture_selection])
-                self.aperture_error[ii_science] = np.sqrt(np.sum(science_sky_corrected_errors[aperture_selection]**2))
-                self.x_refined[ii_science] = x_refined
-                self.y_refined[ii_science] = y_refined
-                self.sky_background[ii_science] = sky_background_value
-    
-                # try:
-                #     self.x_fwhm[ii_science], self.y_fwhm[ii_science] = self.compute_fwhm(science_sky_corrected, x_refined, y_refined)
-                # except ValueError:
-                #     self.x_fwhm[ii_science] = -1.0
-                #     self.y_fwhm[ii_science] = -1.0
-    
-            #jd = self.julian_date + self.exptime/86400./2.
-            tm_start = Time(self.julian_date, format='jd', scale='utc', location=self.observatory)
-            tm = tm_start + TimeDelta(self.exptime / 2, format='sec') #Light travel time correction to the barycentre or heliocentre.
-            ltt_bary = tm.light_travel_time(self.target, kind='barycentric') 
-            self.bjd_tdb = tm.tdb + ltt_bary
+            science_data = science_fits[0].data * self.gain
+            science_fits.close()
+            
+            science_corrected, science_corrected_errors = self.correct_science_frame(science_data)
+            x_refined, y_refined = self.compute_centroid(science_corrected, self.x_initial, self.y_initial, maximum_number_of_iterations=10)
+            sky_background_value, sky_background_value_error = self.compute_sky_background(science_corrected,
+                                                        science_corrected_errors, x_refined, y_refined)
+            
+            science_sky_corrected = science_corrected - sky_background_value
+            science_sky_corrected_errors = np.sqrt(science_corrected_errors**2 + sky_background_value_error**2)
+            x_refined, y_refined = self.compute_centroid(science_sky_corrected,  x_refined, y_refined)
+            
+            target_distance = np.sqrt((self.X-x_refined)**2 + (self.Y-y_refined)**2)
+            aperture_selection = (target_distance < self.aperture_radius)
+            self.aperture[ii_science] =  np.sum(science_sky_corrected[aperture_selection])
+            self.aperture_error[ii_science] = np.sqrt(np.sum(science_sky_corrected_errors[aperture_selection]**2))
+            self.x_refined[ii_science] = x_refined
+            self.y_refined[ii_science] = y_refined
+            self.sky_background[ii_science] = sky_background_value
+
+            # try:
+            #     self.x_fwhm[ii_science], self.y_fwhm[ii_science] = self.compute_fwhm(science_sky_corrected, x_refined, y_refined)
+            # except ValueError:
+            #     self.x_fwhm[ii_science] = -1.0
+            #     self.y_fwhm[ii_science] = -1.0
+
+        #jd = self.julian_date + self.exptime/86400./2.
+        tm_start = Time(self.julian_date, format='jd', scale='utc', location=self.observatory)
+        tm = tm_start + TimeDelta(self.exptime / 2, format='sec') #Light travel time correction to the barycentre or heliocentre.
+        ltt_bary = tm.light_travel_time(self.target, kind='barycentric') 
+        self.bjd_tdb = tm.tdb + ltt_bary
+
 
         # def _determine_FWHM_axis(self, reference_axis, normalized_cumulative_distribution):
         #     ...
