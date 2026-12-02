@@ -13,7 +13,7 @@ if not sys.warnoptions:
 
 class AperturePhotometry:
     def __init__(self):
-        self.data_path = './group09_HAT-P-12_20200422/'
+        self.data_path = '../group09_HAT-P-12_20200422/'
         
         self.readout_noise = 7.1  
         self.gain = 1.91 
