@@ -1,0 +1,1 @@
+This directory notebooks evaluate the statistics for both TESS and TASTE datasets analysis, chi squared and likelihood
