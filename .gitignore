@@ -427,3 +427,6 @@ FodyWeavers.xsd
 
 .vscode/
 MAST_data/
+
+transit_analysis/emcee_sampler_50000.p
+transit_analysis/emcee_sampler_2000.p
